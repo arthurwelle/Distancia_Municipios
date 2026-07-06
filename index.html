@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tempo de viagem por município — Brasil</title>
+<!-- D3 v7 from CDN. To run fully offline, download d3.min.js next to this file
+     and swap the src below for "./d3.min.js". -->
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --panel: #f5f5f5; --grey: #d9d9d9;
+    /* viridis, near -> far (bright yellow -> dark purple) */
+    --b1:#fde725; --b2:#7ad151; --b3:#22a884;
+    --b4:#2a788e; --b5:#414487; --b6:#440154;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111; --fg:#eee; --panel:#1c1c1c; --grey:#3a3a3a; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  #app { display: flex; flex-direction: column; height: 100%; }
+  header { padding: .6rem 1rem; }
+  header h1 { font-size: 1rem; margin: 0 0 .15rem; font-weight: 600; }
+  header p  { font-size: .8rem; margin: 0; opacity: .7; }
+  #origin-name { font-weight: 600; opacity: 1; }
+  #map-wrap { position: relative; flex: 1; min-height: 0; }
+  svg { width: 100%; height: 100%; display: block; }
+
+  /* base + bins. No transitions: recolor must be instant. */
+  path.muni { stroke: var(--bg); stroke-width: 0.2px; fill: var(--grey); }
+  path.muni.bin-1 { fill: var(--b1); }
+  path.muni.bin-2 { fill: var(--b2); }
+  path.muni.bin-3 { fill: var(--b3); }
+  path.muni.bin-4 { fill: var(--b4); }
+  path.muni.bin-5 { fill: var(--b5); }
+  path.muni.bin-6 { fill: var(--b6); }
+  path.muni.origin { fill: #ffffff; stroke: #000; stroke-width: 1px; }
+  path.state-border { fill: none; stroke: var(--fg); stroke-width: 0.7px;
+    opacity: .55; pointer-events: none; }
+
+  /* legend */
+  #legend { position: absolute; left: 12px; bottom: 12px; background: var(--panel);
+    padding: .5rem .6rem; border-radius: 8px; font-size: .75rem;
+    box-shadow: 0 1px 6px rgba(0,0,0,.2); }
+  #legend .row { display: flex; align-items: center; gap: .4rem; margin: .12rem 0; }
+  #legend .sw { width: 14px; height: 14px; border-radius: 3px; }
+  #lock-hint { position: absolute; right: 12px; top: 54px; background: var(--panel);
+    padding: .35rem .55rem; border-radius: 6px; font-size: .72rem; opacity: .85; }
+  #lock-hint.locked { outline: 2px solid var(--b1); }
+
+  /* search box, top-right */
+  #search-panel { position: absolute; right: 12px; top: 12px; background: var(--panel);
+    padding: .4rem .55rem; border-radius: 8px; font-size: .75rem;
+    box-shadow: 0 1px 6px rgba(0,0,0,.2); }
+  #search-panel input { font-size: .75rem; padding: .3rem .45rem; border-radius: 5px;
+    border: 1px solid #88888899; width: 200px; background: var(--bg); color: var(--fg); }
+
+  /* methodology box, bottom-right */
+  #info-box { position: absolute; right: 12px; bottom: 12px; background: var(--panel);
+    padding: .45rem .6rem; border-radius: 8px; font-size: .72rem; max-width: 260px;
+    line-height: 1.4; box-shadow: 0 1px 6px rgba(0,0,0,.2); }
+  #info-box summary { cursor: pointer; font-weight: 600; list-style: none; }
+  #info-box summary::-webkit-details-marker { display: none; }
+  #info-box[open] summary { margin-bottom: .3rem; }
+  #info-box a { color: inherit; }
+
+  #tip { position: fixed; pointer-events: none; background: rgba(0,0,0,.85);
+    color: #fff; padding: .25rem .45rem; border-radius: 4px; font-size: .72rem;
+    opacity: 0; transform: translate(-50%, -280%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Até onde se pode chegar em 10h de estrada?</h1>
+    <p>Passe o mouse para escolher a origem · clique para travar · Esc ou clique fora do mapa destrava ·
+       Origem: <span id="origin-name">—</span></p>
+  </header>
+  <div id="map-wrap">
+    <svg id="map"></svg>
+    <div id="legend"></div>
+    <div id="search-panel">
+      <input type="text" id="search-input" list="muni-datalist"
+             placeholder="Buscar município…" autocomplete="off">
+      <datalist id="muni-datalist"></datalist>
+    </div>
+    <div id="lock-hint">🖱️ passe o mouse</div>
+    <details id="info-box">
+      <summary>ℹ️ Metodologia</summary>
+      Tempos de viagem por estrada entre todos os municípios do Brasil,
+      calculados por Rafael Saldanha a partir da rede rodoviária.
+      Como referência para o ponto inicial e final das rotas, optei por usar a
+      localização da sede dos municípios, geralmente a prefeitura ou o centro
+      histórico. Esses dados são gerados originalmente pelo Instituto
+      Brasileiro de Geografia e Estatística (IBGE). A rota é calculada usando
+      o modo "carro" no OpenStreetMap.
+      <a href="https://rfsaldanha.github.io/data-projects/brazil_road_distances.html"
+         target="_blank" rel="noopener">Ver o trabalho original ↗</a>
+    </details>
+    <div id="tip"></div>
+  </div>
+</div>
+
+<script>
+const DATA = "DATA/data_v2/";     // data lives here, relative to this page
+const BIN_LABELS = ["<1h","1–2h","2–4h","4–6h","6–8h","8–10h"];
+const BIN_VARS   = ["--b1","--b2","--b3","--b4","--b5","--b6"];
+
+async function main() {
+  // ---- load everything in parallel ----
+  const [munisGeo, statesGeo, manifest, offBuf, destBuf, binBuf] =
+    await Promise.all([
+      d3.json(DATA + "munis.geojson"),
+      d3.json(DATA + "states.geojson"),
+      d3.json(DATA + "munis.json"),
+      fetch(DATA + "offsets.bin").then(r => r.arrayBuffer()),
+      fetch(DATA + "dest.bin").then(r => r.arrayBuffer()),
+      fetch(DATA + "bin.bin").then(r => r.arrayBuffer()),
+    ]);
+
+  // Typed-array views. Files written little-endian; x86/ARM browsers are LE,
+  // so these views are correct without byte-swapping.
+  const offsets = new Int32Array(offBuf);   // length N+1
+  const dest    = new Uint16Array(destBuf); // length nnz
+  const bins    = new Uint8Array(binBuf);   // length nnz
+  const names   = manifest.munis;           // row-ordered [{idx,code,name,uf}]
+
+  // ---- projection: planar coords already; just fit to viewport ----
+  const svg = d3.select("#map");
+  const wrap = document.getElementById("map-wrap");
+  let W = wrap.clientWidth, H = wrap.clientHeight;
+
+  const proj = d3.geoIdentity().reflectY(true).fitSize([W, H], munisGeo);
+  const path = d3.geoPath(proj);
+
+  const gMunis  = svg.append("g");
+  const gStates = svg.append("g");
+
+  // one <path> per muni; keep DOM node lookup by row index
+  const pathByIdx = new Array(names.length);
+  gMunis.selectAll("path")
+    .data(munisGeo.features)
+    .join("path")
+      .attr("d", path)
+      .attr("class", "muni")
+      .each(function(d) { pathByIdx[d.properties.idx] = this; });
+
+  gStates.selectAll("path")
+    .data(statesGeo.features)
+    .join("path")
+      .attr("d", path)
+      .attr("class", "state-border");
+
+  // ---- interaction state ----
+  let originIdx = -1;      // current origin row
+  let locked = false;
+  let prevReach = [];      // dest idx colored by current origin (for cheap reset)
+  let curBins = new Map(); // idx -> bin, for tooltip while locked
+
+  const originNameEl = document.getElementById("origin-name");
+  const lockHint = document.getElementById("lock-hint");
+  const tip = document.getElementById("tip");
+
+  function clearOrigin() {
+    for (const j of prevReach) pathByIdx[j].setAttribute("class", "muni");
+    if (originIdx >= 0 && pathByIdx[originIdx])
+      pathByIdx[originIdx].setAttribute("class", "muni");
+    prevReach = [];
+    curBins.clear();
+  }
+
+  function setOrigin(i) {
+    if (i === originIdx) return;
+    clearOrigin();
+    originIdx = i;
+    const s = offsets[i], e = offsets[i + 1];
+    const next = new Array(e - s);
+    for (let k = s; k < e; k++) {
+      const j = dest[k], b = bins[k];
+      pathByIdx[j].setAttribute("class", "muni bin-" + b);
+      next[k - s] = j;
+      curBins.set(j, b);
+    }
+    prevReach = next;
+    pathByIdx[i].setAttribute("class", "muni origin");
+    originNameEl.textContent = names[i].name + " (" + names[i].uf + ")";
+  }
+
+  // Event delegation on the muni group.
+  function idxFromEvent(ev) {
+    const el = ev.target;
+    if (!el || el.tagName !== "path" || !el.classList.contains("muni")) return -1;
+    const d = d3.select(el).datum();
+    return d ? d.properties.idx : -1;
+  }
+
+  function updateLockHint() {
+    lockHint.textContent = locked ? "🔒 travado (clique novamente / Esc)" : "🖱️ passe o mouse";
+    lockHint.classList.toggle("locked", locked);
+  }
+
+  function selectOrigin(i) {
+    setOrigin(i);
+    locked = true;
+    updateLockHint();
+  }
+
+  gMunis.on("mousemove", (ev) => {
+    const i = idxFromEvent(ev);
+    if (i < 0) { tip.style.opacity = 0; return; }
+    if (!locked) setOrigin(i);
+
+    // tooltip: when locked, show the hovered dest's time bin
+    tip.style.left = ev.clientX + "px";
+    tip.style.top  = ev.clientY + "px";
+    let label = names[i].name + " (" + names[i].uf + ")";
+    if (locked && i !== originIdx) {
+      const b = curBins.get(i);
+      label += b ? " · " + BIN_LABELS[b - 1] : " · ≥10h";
+    }
+    tip.textContent = label;
+    tip.style.opacity = 1;
+  });
+
+  gMunis.on("mouseleave", () => { tip.style.opacity = 0; });
+
+  gMunis.on("click", (ev) => {
+    const i = idxFromEvent(ev);
+    if (i < 0) return;
+    if (locked && i === originIdx) { locked = false; updateLockHint(); }
+    else { selectOrigin(i); }
+  });
+
+  // Click anywhere outside a municipality (background, panels, header) unlocks.
+  document.addEventListener("click", (ev) => {
+    if (!locked) return;
+    if (ev.target.closest && ev.target.closest(".muni")) return; // handled above
+    locked = false;
+    updateLockHint();
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      locked = false;
+      updateLockHint();
+    }
+  });
+
+  // ---- search ----
+  const searchInput = document.getElementById("search-input");
+  const datalist = document.getElementById("muni-datalist");
+  const labelToIdx = new Map();
+  names.forEach((n) => {
+    const label = n.name + " (" + n.uf + ")";
+    labelToIdx.set(label, n.idx);
+    const opt = document.createElement("option");
+    opt.value = label;
+    datalist.appendChild(opt);
+  });
+
+  searchInput.addEventListener("input", () => {
+    const i = labelToIdx.get(searchInput.value);
+    if (i !== undefined) selectOrigin(i);
+  });
+
+  // ---- legend ----
+  const legend = document.getElementById("legend");
+  const root = getComputedStyle(document.documentElement);
+  BIN_LABELS.forEach((lab, k) => {
+    const c = root.getPropertyValue(BIN_VARS[k]).trim();
+    legend.insertAdjacentHTML("beforeend",
+      `<div class="row"><span class="sw" style="background:${c}"></span>${lab}</div>`);
+  });
+  legend.insertAdjacentHTML("beforeend",
+    `<div class="row"><span class="sw" style="background:${root.getPropertyValue('--grey').trim()}"></span>≥10h / sem dado</div>`);
+
+  // ---- responsive re-fit ----
+  let rAF = null;
+  window.addEventListener("resize", () => {
+    if (rAF) cancelAnimationFrame(rAF);
+    rAF = requestAnimationFrame(() => {
+      W = wrap.clientWidth; H = wrap.clientHeight;
+      proj.fitSize([W, H], munisGeo);
+      gMunis.selectAll("path").attr("d", path);
+      gStates.selectAll("path").attr("d", path);
+    });
+  });
+}
+
+main().catch(err => {
+  document.body.insertAdjacentHTML("beforeend",
+    `<pre style="color:#c00;padding:1rem">Erro ao carregar: ${err}\n
+Sirva a pasta via HTTP (npx serve .) — file:// bloqueia fetch dos .bin.</pre>`);
+  console.error(err);
+});
+</script>
+</body>
+</html>
